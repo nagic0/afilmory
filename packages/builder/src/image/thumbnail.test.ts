@@ -13,6 +13,7 @@ import { promisify } from 'node:util'
 import sharp from 'sharp'
 
 import { resolveBuilderConfig } from '../config/index.js'
+import { planAvifBatch } from './avif-batch.js'
 import { atomicWrite, cacheKey, readThumbnailCache, sourceRevision, storeThumbnailCache } from './thumbnail-cache.js'
 import { digest, resolveThumbnailSettings, thumbnailRecipe } from './thumbnail-config.js'
 import { encodeThumbnail, thumbnailEncoderVersion } from './thumbnail-encoder.js'
@@ -20,6 +21,17 @@ import { encodeThumbnail, thumbnailEncoderVersion } from './thumbnail-encoder.js
 const exec = promisify(execFile)
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url))
 const encoderPath = process.env.AFILMORY_HDR_TEST_ENCODER
+
+it('AVIF batching is opt-in, strict and verifies original bytes before writing', { skip: !encoderPath }, async () => {
+  const settings = resolveThumbnailSettings({ mode: 'avif-gainmap', encoderPath })
+  const photo = { width: 128, height: 96, sourceDigest: digest('expected'), isHDR: true }
+  const read = async () => Buffer.from('changed')
+  assert.equal(await planAvifBatch(photo, read, settings, []), undefined)
+  assert.equal(await planAvifBatch(photo, read, resolveThumbnailSettings(), []), undefined)
+  const plan = await planAvifBatch(photo, read, { ...settings, onUnsupported: 'error' }, [])
+  assert.ok(plan)
+  await assert.rejects(plan(2), /digest mismatch/)
+})
 
 it('AVIF batch matches standalone analysis and both gain map scales', { skip: !encoderPath }, async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'afilmory-batch-test-'))

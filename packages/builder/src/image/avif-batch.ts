@@ -9,20 +9,36 @@ import type { PhotoAnalysis } from '@afilmory/typing'
 import sharp from 'sharp'
 
 import type { ThumbnailSettings } from '../types/config.js'
-import { analysisRuntime, cachedAnalysis, storeAnalysis } from './analysis.js'
+import { analysisRuntime, analyzeOriginal, cachedAnalysis, storeAnalysis } from './analysis.js'
 import { generateBlurhash } from './blurhash.js'
 import type { ThumbnailRuntime } from './thumbnail-cache.js'
 import { cacheKey, getThumbnailRuntime, readThumbnailCache, storeThumbnailCache } from './thumbnail-cache.js'
 import { digest, thumbnailQuality } from './thumbnail-config.js'
+import { encodeThumbnail } from './thumbnail-encoder.js'
 import type { ViewerPreviewSettings } from './viewer-previews.js'
 import { previewVariants } from './viewer-previews.js'
 
 const exec = promisify(execFile)
 
-// Opt-in for verified gain-map AVIF sources. The regular pipeline still handles
+async function saveVariant(recipe: string, sourceDigest: string, buffer: Buffer, hdr: boolean) {
+  const metadata = await sharp(buffer).metadata()
+  const thumbHash = await generateBlurhash(buffer)
+  if (!thumbHash || metadata.compression !== 'av1') {
+    throw new Error('Invalid AVIF batch output')
+  }
+  const sha256 = digest(buffer)
+  await storeThumbnailCache(cacheKey(recipe, sourceDigest), {
+    fileName: `${sha256}.avif`,
+    sha256,
+    hdr,
+    thumbHash: Array.from(thumbHash),
+  }, buffer)
+}
+
+// Opt-in for verified AVIF sources. The regular pipeline still handles
 // source metadata, manifest generation, cache validation and public output.
 export async function planAvifBatch(
-  photo: { width: number, height: number, sourceDigest: string },
+  photo: { width: number, height: number, sourceDigest: string, isHDR: boolean },
   readSource: () => Promise<Buffer>,
   settings: ThumbnailSettings,
   previews: ViewerPreviewSettings[],
@@ -49,6 +65,29 @@ export async function planAvifBatch(
     if (digest(original) !== sourceDigest) {
       throw new Error('AVIF batch source digest mismatch')
     }
+    if (!photo.isHDR) {
+      // Keep Sharp's original colour management and per-size resampling.
+      // Reuse the input bytes, but let Sharp decode each variant independently.
+      const tasks = outputs.map(variant => async () => {
+        const encoded = await encodeThumbnail(original, original, variant.settings)
+        if (encoded.hdr) {
+          throw new Error('Unexpected gain map in SDR batch')
+        }
+        await saveVariant(variant.recipe, sourceDigest, encoded.buffer, false)
+      })
+      if (analyze) {
+        tasks.push(async () => {
+          await analyzeOriginal(original, original, settings)
+        })
+      }
+      let next = 0
+      await Promise.all(Array.from({ length: Math.min(threads, tasks.length) }, async () => {
+        while (next < tasks.length) {
+          await tasks[next++]()
+        }
+      }))
+      return
+    }
     const dir = await mkdtemp(path.join(os.tmpdir(), 'afilmory-avif-'))
     try {
       const input = path.join(dir, 'original')
@@ -72,19 +111,7 @@ export async function planAvifBatch(
         await storeAnalysis({ ...data, recipe, sourceDigest })
       }
       for (const { recipe } of outputs) {
-        const buffer = await readFile(path.join(dir, recipe))
-        const metadata = await sharp(buffer).metadata()
-        const thumbHash = await generateBlurhash(buffer)
-        if (!thumbHash || metadata.compression !== 'av1') {
-          throw new Error('Invalid AVIF batch output')
-        }
-        const sha256 = digest(buffer)
-        await storeThumbnailCache(cacheKey(recipe, sourceDigest), {
-          fileName: `${sha256}.avif`,
-          sha256,
-          hdr: true,
-          thumbHash: Array.from(thumbHash),
-        }, buffer)
+        await saveVariant(recipe, sourceDigest, await readFile(path.join(dir, recipe)), true)
       }
     }
     finally {
