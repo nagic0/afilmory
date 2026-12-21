@@ -14,6 +14,7 @@ import { encodeThumbnail } from './thumbnail-encoder.js'
 export interface ViewerPreviewSettings {
   longEdge: number
   avifGainMapScale?: 1 | 2
+  avifEncoderThreads?: number
 }
 
 export function previewVariants(
@@ -24,7 +25,7 @@ export function previewVariants(
   const variants: ThumbnailSettings[] = []
   const sourceEdge = Math.max(photo.width, photo.height)
 
-  for (const { longEdge, avifGainMapScale } of previews) {
+  for (const { longEdge, avifGainMapScale, avifEncoderThreads } of previews) {
     if (!Number.isInteger(longEdge) || longEdge < 2 || longEdge > 4096) {
       throw new Error('Viewer preview long edge must be an integer between 2 and 4096')
     }
@@ -36,6 +37,7 @@ export function previewVariants(
       mode: 'avif-gainmap' as const,
       width: Math.max(2, 2 * Math.round((longEdge * photo.width) / (sourceEdge * 2))),
       avifGainMapScale,
+      avifEncoderThreads,
     }
     // The long edge bounds very narrow panoramas too, even when rounding width to even pixels.
     if (settings.width / photo.width * photo.height > longEdge + 2) {

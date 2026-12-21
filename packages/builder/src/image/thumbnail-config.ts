@@ -31,6 +31,13 @@ export function resolveThumbnailSettings(input: Partial<ThumbnailSettings> = {})
       throw new Error('Thumbnail quality must be an integer between 1 and 100')
     }
   }
+  const threads = settings.avifEncoderThreads
+  if (
+    threads !== undefined
+    && (settings.mode !== 'avif-gainmap' || !Number.isInteger(threads) || threads < 1 || threads > 16)
+  ) {
+    throw new Error('AVIF encoder threads must be an integer between 1 and 16 in avif-gainmap mode')
+  }
   if (!['sdr', 'error'].includes(settings.onUnsupported)) {
     throw new Error('Invalid thumbnail fallback policy')
   }
@@ -58,6 +65,7 @@ export function thumbnailRecipe(settings: ThumbnailSettings, encoderVersion: str
       quality: thumbnailQuality(settings),
       gainMapQuality: settings.mode === 'sdr' ? undefined : settings.gainMapQuality,
       avifGainMapScale: settings.avifGainMapScale,
+      avifEncoderThreads: settings.avifEncoderThreads === 1 ? undefined : settings.avifEncoderThreads,
       onUnsupported: settings.mode === 'sdr' ? undefined : settings.onUnsupported,
       sharp: sharp.versions,
       encoderVersion,

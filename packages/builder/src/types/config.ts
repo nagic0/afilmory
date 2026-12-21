@@ -23,6 +23,8 @@ export interface XmpProcessingSettings {
 export interface ThumbnailSettings {
   /** Divide both gain map dimensions by this factor; leaves the AVIF base unchanged. */
   avifGainMapScale?: 1 | 2
+  /** Fixed native gain-map AVIF encoder threads per output. Defaults to 1. */
+  avifEncoderThreads?: number
   mode: 'sdr' | 'jpeg-gainmap' | 'avif-gainmap'
   width: number
   /** Defaults to 100 for SDR, 90 for JPEG gain maps, and 85 for AVIF gain maps. */

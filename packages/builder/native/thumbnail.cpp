@@ -409,7 +409,7 @@ void writeFile(const std::string &path, const void *data, size_t size) {
     throw std::runtime_error("Cannot write thumbnail");
 }
 void encodeAvif(const Image &sdr, const Image &hdr, int quality, int gainQuality, int gainScale,
-                const std::string &output, unsigned threads = 1) {
+                const std::string &output, unsigned threads = 1, int codecThreads = 1) {
   auto base = std::unique_ptr<avifImage, decltype(&avifImageDestroy)>(
       avifImageCreate(sdr.width, sdr.height, 10, AVIF_PIXEL_FORMAT_YUV444), avifImageDestroy);
   if (!base)
@@ -443,9 +443,9 @@ void encodeAvif(const Image &sdr, const Image &hdr, int quality, int gainQuality
                                                                              avifEncoderDestroy);
   if (!encoder)
     throw std::bad_alloc();
-  // libaom row multithreading can change the bitstream. Parallelize between
-  // sizes and across independent pixels while keeping the codec deterministic.
-  encoder->maxThreads = 1;
+  // libaom row multithreading can change the bitstream. Use the fixed recipe
+  // here, never the dynamic worker budget used for pixel transforms.
+  encoder->maxThreads = codecThreads;
   encoder->speed = 6;
   encoder->quality = quality;
   encoder->qualityGainMap = gainQuality;
@@ -532,8 +532,10 @@ std::vector<uint8_t> readInput(const char *path) {
 }
 
 // --avif-batch input pixelLimit threads analyze|skip (output width quality gainQuality scale)...
+// --avif-batch-v2 adds the fixed encoder thread count after each scale.
 void avifBatch(int argc, char **argv) {
-  if (argc < 11 || argc > 21 || (argc - 6) % 5)
+  const int fields = std::string(argv[1]) == "--avif-batch-v2" ? 6 : 5;
+  if (argc < 6 + fields || argc > 6 + 3 * fields || (argc - 6) % fields)
     throw std::runtime_error("Expected one to three AVIF outputs");
   const auto limit = std::stoull(argv[3]);
   const unsigned threads = std::stoi(argv[4]);
@@ -542,14 +544,15 @@ void avifBatch(int argc, char **argv) {
     throw std::runtime_error("Invalid AVIF batch options");
   struct Output {
     std::string file;
-    int width, quality, gainQuality, scale;
+    int width, quality, gainQuality, scale, codecThreads;
   };
   std::vector<Output> outputs;
-  for (int i = 6; i < argc; i += 5) {
+  for (int i = 6; i < argc; i += fields) {
     Output o{argv[i], std::stoi(argv[i + 1]), std::stoi(argv[i + 2]),
-             std::stoi(argv[i + 3]), std::stoi(argv[i + 4])};
+             std::stoi(argv[i + 3]), std::stoi(argv[i + 4]), fields == 6 ? std::stoi(argv[i + 5]) : 1};
     if (o.width < 2 || o.width > 4096 || o.quality < 1 || o.quality > 100 ||
-        o.gainQuality < 1 || o.gainQuality > 100 || (o.scale != 1 && o.scale != 2))
+        o.gainQuality < 1 || o.gainQuality > 100 || (o.scale != 1 && o.scale != 2) ||
+        o.codecThreads < 1 || o.codecThreads > 16)
       throw std::runtime_error("Invalid AVIF batch output");
     for (const auto &other : outputs)
       if (o.file == other.file)
@@ -577,13 +580,13 @@ void avifBatch(int argc, char **argv) {
   const auto headroom = writeAvifMetadata(metadata, src);
   decoder.reset();
   const unsigned tasks = outputs.size() + (analysis ? 2 : 0);
-  const unsigned encoderThreads = std::max(1u, threads / tasks);
+  const unsigned pixelThreads = std::max(1u, threads / tasks);
   parallelFor(tasks, threads, [&](unsigned i) {
     if (i < outputs.size()) {
       const auto &o = outputs[i];
       auto [w, h] = outputSize(sdr, hdr, o.width);
-      encodeAvif(resize(sdr, w, h, encoderThreads), resize(hdr, w, h, encoderThreads),
-                 o.quality, o.gainQuality, o.scale, o.file, encoderThreads);
+      encodeAvif(resize(sdr, w, h, pixelThreads), resize(hdr, w, h, pixelThreads),
+                 o.quality, o.gainQuality, o.scale, o.file, pixelThreads, o.codecThreads);
     } else if (i == outputs.size()) {
       writeSdrHistogram(sdrBins, sdr);
     } else {
@@ -610,7 +613,8 @@ int main(int argc, char **argv) {
                 << '\n';
       return 0;
     }
-    if (argc >= 2 && std::string(argv[1]) == "--avif-batch") {
+    if (argc >= 2 && (std::string(argv[1]) == "--avif-batch" ||
+                      std::string(argv[1]) == "--avif-batch-v2")) {
       allowSdrFallback = false;
       avifBatch(argc, argv);
       return 0;
@@ -624,17 +628,19 @@ int main(int argc, char **argv) {
       analyze(readInput(argv[2]), limit, orientation);
       return 0;
     }
-    if (argc != 9 && argc != 10)
+    if (argc < 9 || argc > 11)
       throw std::runtime_error("Usage: afilmory-hdr-thumbnail input output jpeg|avif width quality "
-                               "gainQuality pixelLimit orientation [avifGainMapScale]");
+                               "gainQuality pixelLimit orientation [avifGainMapScale [avifEncoderThreads]]");
     const std::string format = argv[3];
     const int width = std::stoi(argv[4]), quality = std::stoi(argv[5]),
               gainQuality = std::stoi(argv[6]), orientation = std::stoi(argv[8]),
-              gainScale = argc == 10 ? std::stoi(argv[9]) : 1;
+              gainScale = argc >= 10 ? std::stoi(argv[9]) : 1,
+              codecThreads = argc == 11 ? std::stoi(argv[10]) : 1;
     const uint64_t limit = std::stoull(argv[7]);
     if ((format != "jpeg" && format != "avif") || width < 2 || width > 4096 || quality < 1 ||
         quality > 100 || gainQuality < 1 || gainQuality > 100 || orientation < 1 ||
-        orientation > 8 || !limit || (gainScale != 1 && (gainScale != 2 || format != "avif")))
+        orientation > 8 || !limit || (gainScale != 1 && (gainScale != 2 || format != "avif")) ||
+        codecThreads < 1 || codecThreads > 16 || (argc == 11 && format != "avif"))
       throw std::runtime_error("Invalid thumbnail arguments");
     auto input = readInput(argv[1]);
     avifROData view{input.data(), input.size()};
@@ -656,7 +662,7 @@ int main(int argc, char **argv) {
     sdr = resize(sdr, w, h);
     hdr = resize(hdr, w, h);
     if (format == "avif")
-      encodeAvif(sdr, hdr, quality, gainQuality, gainScale, argv[2]);
+      encodeAvif(sdr, hdr, quality, gainQuality, gainScale, argv[2], 1, codecThreads);
     else
       encodeJpeg(sdr, hdr, quality, gainQuality, argv[2]);
     std::cout << "{\"width\":" << w << ",\"height\":" << h << "}\n";

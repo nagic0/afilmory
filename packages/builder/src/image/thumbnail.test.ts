@@ -17,6 +17,7 @@ import { planAvifBatch } from './avif-batch.js'
 import { atomicWrite, cacheKey, readThumbnailCache, sourceRevision, storeThumbnailCache } from './thumbnail-cache.js'
 import { digest, resolveThumbnailSettings, thumbnailRecipe } from './thumbnail-config.js'
 import { encodeThumbnail, thumbnailEncoderVersion } from './thumbnail-encoder.js'
+import { previewVariants } from './viewer-previews.js'
 
 const exec = promisify(execFile)
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url))
@@ -69,6 +70,50 @@ it('resizes a reduced gain map once before splitting the original into strips', 
     results.push({ analysis: JSON.parse(stdout), encoded: await fs.readFile(file) })
   }
   assert.deepEqual(results[1], results[0])
+})
+
+it('AVIF threading belongs to the variant recipe, independent of photo concurrency', () => {
+  const settings = resolveThumbnailSettings({ mode: 'avif-gainmap' })
+  for (const avifEncoderThreads of [0, 1.5, 17]) {
+    assert.throws(() => resolveThumbnailSettings({ ...settings, avifEncoderThreads }))
+  }
+  assert.throws(() => resolveThumbnailSettings({ mode: 'jpeg-gainmap', avifEncoderThreads: 2 }))
+  const recipe = thumbnailRecipe(settings, 'v1')
+  assert.equal(recipe, thumbnailRecipe({ ...settings, avifEncoderThreads: 1 }, 'v1'))
+  assert.notEqual(recipe, thumbnailRecipe({ ...settings, avifEncoderThreads: 2 }, 'v1'))
+  const variants = previewVariants({ width: 4000, height: 5000 }, settings, [
+    { longEdge: 2048, avifEncoderThreads: 2 },
+    { longEdge: 3200, avifEncoderThreads: 4 },
+  ])
+  assert.deepEqual(variants.map(v => v.avifEncoderThreads), [2, 4])
+})
+
+it('uses the same fixed AV1 thread settings in a batch and a single encode', { skip: !encoderPath }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'afilmory-threaded-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const input = path.join(fixtures, 'steps.avif')
+  const original = await fs.readFile(input)
+  const variants = [
+    { width: 64, avifGainMapScale: 1, avifEncoderThreads: 2 },
+    { width: 96, avifGainMapScale: 2, avifEncoderThreads: 4 },
+  ] as const
+  const args = variants.flatMap(v => [
+    path.join(dir, String(v.width)),
+    String(v.width),
+    '85',
+    '95',
+    String(v.avifGainMapScale),
+    String(v.avifEncoderThreads),
+  ])
+  const command = ['--avif-batch-v2', input, '16777216', '8', 'skip']
+  await exec(encoderPath!, [...command, ...args])
+  for (const variant of variants) {
+    const config = resolveThumbnailSettings({ mode: 'avif-gainmap', encoderPath, ...variant })
+    const single = await encodeThumbnail(original, original, config)
+    assert.deepEqual(single.buffer, await fs.readFile(path.join(dir, String(variant.width))))
+  }
+  await assert.rejects(exec(encoderPath!, [...command, ...args.slice(0, -1), '0']))
+  await assert.rejects(exec(encoderPath!, [...command, ...args.slice(0, -1), '17']))
 })
 
 it('default configuration preserves SDR; invalid settings fail before processing', () => {

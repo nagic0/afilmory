@@ -75,7 +75,10 @@ export async function encodeThumbnail(
             String(settings.gainMapQuality),
             String(limit),
             String(metadata.orientation ?? 1),
-            ...(settings.avifGainMapScale ? [String(settings.avifGainMapScale)] : []),
+            ...(settings.avifGainMapScale || settings.avifEncoderThreads
+              ? [String(settings.avifGainMapScale ?? 1)]
+              : []),
+            ...(settings.avifEncoderThreads ? [String(settings.avifEncoderThreads)] : []),
           ],
           { timeout: 120_000, maxBuffer: 16_384 },
         )

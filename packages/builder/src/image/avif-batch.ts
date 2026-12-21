@@ -92,7 +92,9 @@ export async function planAvifBatch(
     try {
       const input = path.join(dir, 'original')
       await writeFile(input, original)
-      const args = ['--avif-batch', input, '268402689', String(threads), analyze ? 'analyze' : 'skip']
+      const threaded = outputs.some(item => (item.settings.avifEncoderThreads ?? 1) > 1)
+      const command = threaded ? '--avif-batch-v2' : '--avif-batch'
+      const args = [command, input, '268402689', String(threads), analyze ? 'analyze' : 'skip']
       for (const { recipe, settings: variant } of outputs) {
         args.push(
           path.join(dir, recipe),
@@ -101,6 +103,9 @@ export async function planAvifBatch(
           String(variant.gainMapQuality),
           String(variant.avifGainMapScale ?? 1),
         )
+        if (threaded) {
+          args.push(String(variant.avifEncoderThreads ?? 1))
+        }
       }
       const { stdout } = await exec(encoderPath, args, { timeout: 300_000, maxBuffer: 1024 * 1024 })
       if (analyze) {
