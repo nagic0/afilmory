@@ -215,12 +215,37 @@ void renderRows(const avifImage *src, const avifGainMap *gain, float headroom,
   }
 }
 
+using AvifImagePtr = std::unique_ptr<avifImage, decltype(&avifImageDestroy)>;
+
+AvifImagePtr planeView(const avifImage *plane, const avifCropRect &rect) {
+  AvifImagePtr image(avifImageCreateEmpty(), avifImageDestroy);
+  if (!image)
+    throw std::bad_alloc();
+  check(avifImageSetViewRect(image.get(), plane, &rect));
+  return image;
+}
+
+AvifImagePtr expandGainMap(const avifImage *src, unsigned threads) {
+  const auto *map = src->gainMap->image;
+  if (threads == 1 || !map || src->yuvFormat != AVIF_PIXEL_FORMAT_YUV444 ||
+      map->yuvFormat != AVIF_PIXEL_FORMAT_YUV444 ||
+      (map->width == src->width && map->height == src->height))
+    return {nullptr, avifImageDestroy};
+
+  // Match libavif's avifRGBImageApplyGainMap: resize the entire YUV map
+  // before converting it to RGB. Never interpolate separately within strips.
+  auto scaled = planeView(map, {0, 0, map->width, map->height});
+  avifDiagnostics diag{};
+  check(avifImageScale(scaled.get(), src->width, src->height, &diag));
+  return scaled;
+}
+
 Image avifRendition(const avifImage *src, float headroom,
                     avifColorPrimaries outputPrimaries = AVIF_COLOR_PRIMARIES_UNSPECIFIED,
-                    unsigned threads = 1) {
+                    unsigned threads = 1, const avifImage *expanded = nullptr) {
   if (outputPrimaries == AVIF_COLOR_PRIMARIES_UNSPECIFIED)
     outputPrimaries = src->colorPrimaries;
-  const auto *map = src->gainMap->image;
+  const auto *map = expanded ? expanded : src->gainMap->image;
   if (!map)
     throw std::runtime_error("Missing gain map pixels");
   Image result{src->width, src->height, outputPrimaries,
@@ -236,15 +261,7 @@ Image avifRendition(const avifImage *src, float headroom,
     parallelFor((src->height + rows - 1) / rows, threads, [&](unsigned i) {
       const uint32_t y = i * rows;
       const avifCropRect rect{0, y, src->width, std::min(rows, src->height - y)};
-      auto view = [&](const avifImage *plane) {
-        std::unique_ptr<avifImage, decltype(&avifImageDestroy)> image(avifImageCreateEmpty(),
-                                                                    avifImageDestroy);
-        if (!image)
-          throw std::bad_alloc();
-        check(avifImageSetViewRect(image.get(), plane, &rect));
-        return image;
-      };
-      auto baseView = view(src), gainView = view(map);
+      auto baseView = planeView(src, rect), gainView = planeView(map, rect);
       avifGainMap gain = *src->gainMap;
       gain.image = gainView.get();
       renderRows(baseView.get(), &gain, headroom, outputPrimaries,
@@ -543,12 +560,16 @@ void avifBatch(int argc, char **argv) {
   bool safe = false;
   auto decoder = openAvif(input, limit, safe, threads);
   const auto *src = decoder->image;
-  const auto sdr = avifRendition(src, 0, src->colorPrimaries, threads);
-  const auto hdr = avifRendition(src, hdrStops(src), src->colorPrimaries, threads);
+  auto expanded = expandGainMap(src, threads);
+  const auto render = [&](float stops, avifColorPrimaries primaries) {
+    return avifRendition(src, stops, primaries, threads, expanded.get());
+  };
+  const auto sdr = render(0, src->colorPrimaries);
+  const auto hdr = render(hdrStops(src), src->colorPrimaries);
   // Analysis is always at full resolution in BT.2020, even for P3 thumbnails.
   const bool convert = analysis && src->colorPrimaries != AVIF_COLOR_PRIMARIES_BT2020;
-  const auto wide = convert ? avifRendition(src, hdrStops(src), AVIF_COLOR_PRIMARIES_BT2020, threads)
-                            : Image{};
+  const auto wide = convert ? render(hdrStops(src), AVIF_COLOR_PRIMARIES_BT2020) : Image{};
+  expanded.reset();
   std::ostringstream metadata, sdrBins, hdrBins;
   metadata.precision(9);
   sdrBins.precision(9);

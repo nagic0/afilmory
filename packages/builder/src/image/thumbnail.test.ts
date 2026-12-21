@@ -55,6 +55,22 @@ it('AVIF batch matches standalone analysis and both gain map scales', { skip: !e
   await assert.rejects(exec(encoderPath!, [...batch.slice(0, 2), '1', ...batch.slice(3), ...args]))
 })
 
+it('resizes a reduced gain map once before splitting the original into strips', { skip: !encoderPath }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'afilmory-reduced-map-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const input = path.join(dir, 'half-map.avif')
+  const limit = '16777216'
+  await exec(encoderPath!, [path.join(fixtures, 'steps.avif'), input, 'avif', '128', '85', '95', limit, '1', '2'])
+  const results: { analysis: unknown, encoded: Buffer }[] = []
+  for (const threads of ['1', '8']) {
+    const file = path.join(dir, threads)
+    const args = ['--avif-batch', input, limit, threads, 'analyze', file, '96', '85', '95', '2']
+    const { stdout } = await exec(encoderPath!, args)
+    results.push({ analysis: JSON.parse(stdout), encoded: await fs.readFile(file) })
+  }
+  assert.deepEqual(results[1], results[0])
+})
+
 it('default configuration preserves SDR; invalid settings fail before processing', () => {
   assert.equal(resolveThumbnailSettings().mode, 'sdr')
   const config = resolveBuilderConfig({ system: { processing: { thumbnails: { mode: 'avif-gainmap' } } } })
