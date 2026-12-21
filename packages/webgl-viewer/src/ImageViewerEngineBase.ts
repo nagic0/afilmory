@@ -55,12 +55,13 @@ export abstract class ImageViewerEngineBase {
   }
 
   restoreViewport(viewport: ImageViewportState) {
-    if (!this.imageLoaded || viewport.imageWidth !== this.imageWidth || viewport.imageHeight !== this.imageHeight) {
+    if (!this.imageLoaded || !viewport.imageWidth || !viewport.imageHeight
+      || !Number.isFinite(viewport.relativeScale) || viewport.scale <= 0) {
       return
     }
-    this.scale = viewport.scale
-    this.translateX = viewport.translateX
-    this.translateY = viewport.translateY
+    this.scale = viewport.relativeScale * this.getFitToScreenScale()
+    this.translateX = viewport.translateX * ((this.imageWidth * this.scale) / (viewport.imageWidth * viewport.scale))
+    this.translateY = viewport.translateY * ((this.imageHeight * this.scale) / (viewport.imageHeight * viewport.scale))
     this.constrainScaleAndPosition()
     this.notifyZoomChange()
     this.render()
@@ -352,7 +353,7 @@ export abstract class ImageViewerEngineBase {
   protected constrainScaleAndPosition() {
     const fitToScreenScale = this.getFitToScreenScale()
     const absoluteMinScale = fitToScreenScale * this.config.minScale
-    const originalSizeScale = 1
+    const originalSizeScale = this.getOriginalSizeScale()
     const userMaxScale = fitToScreenScale * this.config.maxScale
     const effectiveMaxScale = Math.max(userMaxScale, originalSizeScale)
 
@@ -386,6 +387,10 @@ export abstract class ImageViewerEngineBase {
 
   public getScale(): number {
     return this.scale
+  }
+
+  private getOriginalSizeScale() {
+    return this.config.referenceWidth && this.imageWidth ? this.config.referenceWidth / this.imageWidth : 1
   }
 
   public updateCallbacks({
@@ -669,7 +674,7 @@ export abstract class ImageViewerEngineBase {
     const absoluteMinScale = fitToScreenScale * this.config.minScale
     const userMaxScale = fitToScreenScale * this.config.maxScale
     const effectiveMaxScale = Math.max(userMaxScale, 1)
-    const originalSizeScale = Math.max(absoluteMinScale, Math.min(effectiveMaxScale, 1))
+    const originalSizeScale = Math.max(absoluteMinScale, Math.min(effectiveMaxScale, this.getOriginalSizeScale()))
 
     const stages = resolveDoubleClickZoomStages({
       fitScale: fitToScreenScale,
@@ -693,7 +698,7 @@ export abstract class ImageViewerEngineBase {
     const newScale = this.scale * scaleFactor
     const fitToScreenScale = this.getFitToScreenScale()
     const absoluteMinScale = fitToScreenScale * this.config.minScale
-    const originalSizeScale = 1
+    const originalSizeScale = this.getOriginalSizeScale()
     const userMaxScale = fitToScreenScale * this.config.maxScale
     const effectiveMaxScale = Math.max(userMaxScale, originalSizeScale)
 

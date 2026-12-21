@@ -151,7 +151,7 @@ const ShareSheet: ModalComponent<ShareSheetProps> = ({ photo, blobSrc, dismiss }
   const handleDownloadOriginal = useCallback(async () => {
     try {
       setIsDownloadingOriginal(true)
-      await downloadFile(photo.originalUrl, `${photo.id}.jpg`)
+      await downloadFile(photo.originalUrl, `${photo.id}.${photo.format.toLowerCase()}`)
       toast.success(t('photo.share.download.original'))
     }
     catch {
@@ -160,7 +160,7 @@ const ShareSheet: ModalComponent<ShareSheetProps> = ({ photo, blobSrc, dismiss }
     finally {
       setIsDownloadingOriginal(false)
     }
-  }, [photo.id, photo.originalUrl, t])
+  }, [photo.format, photo.id, photo.originalUrl, t])
 
   const handleDownloadPreview = useCallback(async () => {
     try {

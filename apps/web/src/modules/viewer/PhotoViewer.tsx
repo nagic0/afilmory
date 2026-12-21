@@ -19,6 +19,7 @@ import { PanelRightOpen } from 'lucide-react'
 import { AnimatePresence, m } from 'motion/react'
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import type { Swiper as SwiperType } from 'swiper'
 import { Navigation, Virtual } from 'swiper/modules'
 import { Swiper, SwiperSlide } from 'swiper/react'
@@ -39,7 +40,7 @@ import { resolvePhotoViewerEntryState, shouldHideCurrentViewerImage } from './en
 import { GalleryThumbnail } from './GalleryThumbnail'
 import { MobilePhotoInspectorSheet } from './MobilePhotoInspectorSheet'
 import { getRenderablePhotoRegions } from './photo-region-bounds'
-import { ProgressiveImage } from './ProgressiveImage'
+import { ViewerResolutionImage } from './ViewerResolutionImage'
 
 interface PhotoViewerProps {
   photos: PhotoManifest[]
@@ -84,6 +85,7 @@ export const PhotoViewer = ({
   const [regionAccentColor, setRegionAccentColor] = useState(siteConfig.accentColor)
 
   const currentPhoto = photos[currentIndex]
+  const [originalRequest, setOriginalRequest] = useState<{ id: string }>()
   const [showAllRegions, setShowAllRegions] = useState(false)
   const [activeRegionId, setActiveRegionId] = useState<string | null>(null)
   const currentRegions = useMemo(
@@ -105,6 +107,7 @@ export const PhotoViewer = ({
 
   useEffect(() => {
     setActiveRegionId(null)
+    setOriginalRequest(undefined)
   }, [currentPhoto?.id])
   const {
     containerRef,
@@ -322,6 +325,7 @@ export const PhotoViewer = ({
   const handleBlobSrcChange = useCallback((blobSrc: string | null) => {
     setCurrentBlobSrc(blobSrc)
   }, [])
+  const handleOriginalLoadError = useCallback(() => toast.error(t('photo.error.loading')), [t])
 
   useEffect(() => {
     if (isMobile && isImageZoomed && isInspectorVisible) {
@@ -500,10 +504,21 @@ export const PhotoViewer = ({
                           </ActionButton>
                         )}
 
+                        {!!currentPhoto.viewerPreviews?.length && currentPhoto.video?.type !== 'motion-photo' && (
+                          <ActionButton
+                            disabled={!isMobileChromeInteractive}
+                            className={mobileChromeButtonClassName}
+                            onClick={() => setOriginalRequest({ id: currentPhoto.id })}
+                            aria-label={t('photo.viewer.viewOriginal')}
+                            title={t('photo.viewer.viewOriginal')}
+                          >
+                            <i className="i-mingcute-fullscreen-line" aria-hidden="true" />
+                          </ActionButton>
+                        )}
+
                         {/* 分享按钮 */}
                         <ShareModal
                           photo={currentPhoto}
-                          blobSrc={currentBlobSrc || undefined}
                           trigger={(
                             <ActionButton
                               disabled={!isMobileChromeInteractive}
@@ -614,10 +629,14 @@ export const PhotoViewer = ({
                                     pointerEvents: hideCurrentImage ? 'none' : undefined,
                                   }}
                                 >
-                                  <ProgressiveImage
+                                  <ViewerResolutionImage
                                     loadingIndicatorRef={loadingIndicatorRef}
                                     isCurrentImage={isCurrentImage}
                                     src={photo.originalUrl}
+                                    viewerPreviews={photo.viewerPreviews}
+                                    originalBytes={photo.size}
+                                    requestOriginal={originalRequest?.id === photo.id ? originalRequest : undefined}
+                                    onError={isCurrentImage && photo.viewerPreviews?.length ? handleOriginalLoadError : undefined}
                                     thumbnailSrc={photo.thumbnailUrl}
                                     alt={photo.title}
                                     width={isCurrentImage ? currentPhoto.width : undefined}

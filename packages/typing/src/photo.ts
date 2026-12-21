@@ -134,6 +134,13 @@ export interface PhotoAnalysis {
   status: 'complete' | 'sdr-only' | 'unavailable'
 }
 
+export interface PhotoViewerPreview {
+  url: string
+  width: number
+  height: number
+  bytes: number
+}
+
 export interface PhotoManifestItem extends PhotoInfo {
   /** Builder cache identity; the viewer uses thumbnailUrl. */
   thumbnailCache?: ThumbnailCacheInfo
@@ -142,6 +149,7 @@ export interface PhotoManifestItem extends PhotoInfo {
   originalUrl: string
   format: string
   thumbnailUrl: string
+  viewerPreviews?: PhotoViewerPreview[]
   ogImageUrl?: string | null
   thumbHash: string | null
   width: number

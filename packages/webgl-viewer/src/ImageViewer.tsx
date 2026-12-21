@@ -35,6 +35,7 @@ export const ImageViewer = ({
   onRendererChange,
   width,
   height,
+  referenceWidth = 0,
   initialScale = 1,
   minScale = 0.1,
   maxScale = 10,
@@ -154,6 +155,8 @@ export const ImageViewer = ({
     zoomOut: (animated?: boolean) => viewerRef.current?.zoomOut(animated),
     resetView: () => viewerRef.current?.resetView(),
     getScale: () => viewerRef.current?.getScale() || 1,
+    getViewport: () => viewerRef.current?.getViewport(),
+    restoreViewport: viewport => viewerRef.current?.restoreViewport(viewport),
   }))
 
   useEffect(() => {
@@ -193,6 +196,7 @@ export const ImageViewer = ({
       className: '',
       width: width || 0,
       height: height || 0,
+      referenceWidth,
       initialScale,
       minScale,
       maxScale,
@@ -266,6 +270,7 @@ export const ImageViewer = ({
     gainMapSource,
     width,
     height,
+    referenceWidth,
     initialScale,
     minScale,
     maxScale,

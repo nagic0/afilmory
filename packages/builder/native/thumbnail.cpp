@@ -318,7 +318,7 @@ void writeFile(const std::string &path, const void *data, size_t size) {
   if (!stream)
     throw std::runtime_error("Cannot write thumbnail");
 }
-void encodeAvif(const Image &sdr, const Image &hdr, int quality, int gainQuality,
+void encodeAvif(const Image &sdr, const Image &hdr, int quality, int gainQuality, int gainScale,
                 const std::string &output) {
   auto base = std::unique_ptr<avifImage, decltype(&avifImageDestroy)>(
       avifImageCreate(sdr.width, sdr.height, 10, AVIF_PIXEL_FORMAT_YUV444), avifImageDestroy);
@@ -334,7 +334,9 @@ void encodeAvif(const Image &sdr, const Image &hdr, int quality, int gainQuality
   base->gainMap = avifGainMapCreate();
   if (!base->gainMap)
     throw std::bad_alloc();
-  base->gainMap->image = avifImageCreate(sdr.width, sdr.height, 8, AVIF_PIXEL_FORMAT_YUV444);
+  base->gainMap->image = avifImageCreate((sdr.width + gainScale - 1) / gainScale,
+                                        (sdr.height + gainScale - 1) / gainScale,
+                                        8, AVIF_PIXEL_FORMAT_YUV444);
   if (!base->gainMap->image)
     throw std::bad_alloc();
   avifDiagnostics diag{};
@@ -446,16 +448,17 @@ int main(int argc, char **argv) {
       analyze(input, limit, orientation);
       return 0;
     }
-    if (argc != 9)
+    if (argc != 9 && argc != 10)
       throw std::runtime_error("Usage: afilmory-hdr-thumbnail input output jpeg|avif width quality "
-                               "gainQuality pixelLimit orientation");
+                               "gainQuality pixelLimit orientation [avifGainMapScale]");
     const std::string format = argv[3];
     const int width = std::stoi(argv[4]), quality = std::stoi(argv[5]),
-              gainQuality = std::stoi(argv[6]), orientation = std::stoi(argv[8]);
+              gainQuality = std::stoi(argv[6]), orientation = std::stoi(argv[8]),
+              gainScale = argc == 10 ? std::stoi(argv[9]) : 1;
     const uint64_t limit = std::stoull(argv[7]);
     if ((format != "jpeg" && format != "avif") || width < 2 || width > 4096 || quality < 1 ||
         quality > 100 || gainQuality < 1 || gainQuality > 100 || orientation < 1 ||
-        orientation > 8 || !limit)
+        orientation > 8 || !limit || (gainScale != 1 && (gainScale != 2 || format != "avif")))
       throw std::runtime_error("Invalid thumbnail arguments");
     std::ifstream stream(argv[1], std::ios::binary | std::ios::ate);
     if (!stream)
@@ -490,7 +493,7 @@ int main(int argc, char **argv) {
     sdr = resize(sdr, w, h);
     hdr = resize(hdr, w, h);
     if (format == "avif")
-      encodeAvif(sdr, hdr, quality, gainQuality, argv[2]);
+      encodeAvif(sdr, hdr, quality, gainQuality, gainScale, argv[2]);
     else
       encodeJpeg(sdr, hdr, quality, gainQuality, argv[2]);
     std::cout << "{\"width\":" << w << ",\"height\":" << h << "}\n";

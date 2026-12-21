@@ -40,6 +40,10 @@ export const ProgressiveImage = ({
   onZoomChange,
   onBlobSrcChange,
   onVisualReadyChange,
+  onViewerLoad,
+  onViewportChange,
+  viewerRef,
+  referenceWidth,
   disableThumbnailTransition = false,
   enableZoom = true,
   enablePan = true,
@@ -152,6 +156,7 @@ export const ProgressiveImage = ({
   const showContextMenu = useShowContextMenu()
 
   const [renderedHDR, setRenderedHDR] = useState(false)
+  const renderedHDRRef = useRef(false)
   const hasRegions = regions.length > 0
   const shouldRenderThumbnailPhase = Boolean(thumbnailSrc && (!highResLoaded || !blobSrc || !isActiveImage || error))
 
@@ -191,6 +196,7 @@ export const ProgressiveImage = ({
   }, [isVisualReady, onVisualReadyChange])
 
   const handleViewportChange = useCallback((viewport: ImageViewportState) => {
+    onViewportChange?.(viewport)
     const overlayFrame = viewportFrameRef.current
     if (!overlayFrame) {
       return
@@ -209,7 +215,7 @@ export const ProgressiveImage = ({
       hasOverlayViewportRef.current = true
       setHasOverlayViewport(true)
     }
-  }, [])
+  }, [onViewportChange])
 
   const getViewerCanvas = useCallback(() => {
     const canvas = imageViewerHostRef.current?.querySelector('canvas')
@@ -387,11 +393,18 @@ export const ProgressiveImage = ({
             onTouchEndCapture={event => dispatchTouchEventToCanvas('touchend', event)}
           >
             <ImageViewer
+              ref={viewerRef}
               src={blobSrc}
               gainMapSource={state.gainMap}
               alt={alt}
-              onLoad={() => setState.setIsHighResImageRendered(true)}
-              onHDRChange={setRenderedHDR}
+              onLoad={() => {
+                setState.setIsHighResImageRendered(true)
+                onViewerLoad?.(blobSrc, renderedHDRRef.current)
+              }}
+              onHDRChange={(hdr) => {
+                renderedHDRRef.current = hdr
+                setRenderedHDR(hdr)
+              }}
               onError={() => {
                 setState.setError(true)
                 onError?.()
@@ -399,6 +412,7 @@ export const ProgressiveImage = ({
               className="absolute inset-0 h-full w-full"
               width={width}
               height={height}
+              referenceWidth={referenceWidth}
               initialScale={1}
               minScale={minZoom}
               maxScale={maxZoom}
@@ -436,7 +450,7 @@ export const ProgressiveImage = ({
                   {hasRegions && (
                     <PhotoRegionsOverlay
                       regions={regions}
-                      photoWidth={width}
+                      photoWidth={referenceWidth ?? width}
                       photoHeight={height}
                       orientation={regionOrientation}
                       accentColor={regionAccentColor}

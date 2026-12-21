@@ -421,6 +421,7 @@
   "photo.copying": "正在复制图像...",
   "photo.download": "下载图像",
   "photo.error.loading": "图片加载失败",
+  "photo.viewer.viewOriginal": "查看原图",
   "photo.live.badge": "实况",
   "photo.live.converting.detail": "正在使用 {{method}} 转换视频格式...",
   "photo.live.converting.video": "正在转换实况照片视频",

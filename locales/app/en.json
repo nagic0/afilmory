@@ -421,6 +421,7 @@
   "photo.copying": "Copying image...",
   "photo.download": "Download Image",
   "photo.error.loading": "Failed to load image",
+  "photo.viewer.viewOriginal": "View original",
   "photo.live.badge": "Live",
   "photo.live.converting.detail": "Converting video format using {{method}}...",
   "photo.live.converting.video": "Converting Live Photo video",

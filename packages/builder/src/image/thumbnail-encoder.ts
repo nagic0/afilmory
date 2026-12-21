@@ -75,6 +75,7 @@ export async function encodeThumbnail(
             String(settings.gainMapQuality),
             String(limit),
             String(metadata.orientation ?? 1),
+            ...(settings.avifGainMapScale ? [String(settings.avifGainMapScale)] : []),
           ],
           { timeout: 120_000, maxBuffer: 16_384 },
         )

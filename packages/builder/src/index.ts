@@ -5,6 +5,8 @@ export { createDefaultBuilderConfig } from './config/defaults.js'
 export { defineBuilderConfig } from './config/helper.js'
 export type { LoadBuilderConfigOptions } from './config/index.js'
 export { resolveBuilderConfig } from './config/index.js'
+export type { ViewerPreviewSettings } from './image/viewer-previews.js'
+export { generateViewerPreviews } from './image/viewer-previews.js'
 export type { PhotoProcessingContext, ProcessedImageData } from './photo/image-pipeline.js'
 export {
   executePhotoProcessingPipeline,

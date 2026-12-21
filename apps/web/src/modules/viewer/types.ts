@@ -1,5 +1,5 @@
 import type { PhotoRegion } from '@afilmory/builder'
-import type { AppleGainMapSource } from '@afilmory/webgl-viewer'
+import type { AppleGainMapSource, ImageViewerRef, ImageViewportState } from '@afilmory/webgl-viewer'
 
 import type { ImageLoaderManager } from '~/lib/image-loader-manager'
 
@@ -33,6 +33,10 @@ export interface ProgressiveImageProps {
   onZoomChange?: (isZoomed: boolean) => void
   onBlobSrcChange?: (blobSrc: string | null) => void
   onVisualReadyChange?: (ready: boolean) => void
+  onViewerLoad?: (blobSrc: string, hdr: boolean) => void
+  onViewportChange?: (viewport: ImageViewportState) => void
+  viewerRef?: React.RefObject<ImageViewerRef | null>
+  referenceWidth?: number
 
   enableZoom?: boolean
   enablePan?: boolean

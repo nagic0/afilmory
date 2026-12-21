@@ -86,6 +86,7 @@ acceptance-report/
 /metadata/
 **/.cache/thumbnails/
 **/.cache/analysis/
+apps/web/public/viewer-previews/
 .local/
 apps/mobile/metadata/
 apps/mobile/fastlane/metadata/

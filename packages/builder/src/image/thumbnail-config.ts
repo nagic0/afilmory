@@ -20,6 +20,12 @@ export function resolveThumbnailSettings(input: Partial<ThumbnailSettings> = {})
   if (!Number.isInteger(settings.width) || settings.width < 2 || settings.width > 4096) {
     throw new Error('Thumbnail width must be an integer between 2 and 4096')
   }
+  if (
+    settings.avifGainMapScale !== undefined
+    && (settings.mode !== 'avif-gainmap' || ![1, 2].includes(settings.avifGainMapScale))
+  ) {
+    throw new Error('AVIF gain map scale must be 1 or 2')
+  }
   for (const quality of [settings.quality, settings.gainMapQuality]) {
     if (quality !== undefined && (!Number.isInteger(quality) || quality < 1 || quality > 100)) {
       throw new Error('Thumbnail quality must be an integer between 1 and 100')
@@ -51,6 +57,7 @@ export function thumbnailRecipe(settings: ThumbnailSettings, encoderVersion: str
       width: settings.width,
       quality: thumbnailQuality(settings),
       gainMapQuality: settings.mode === 'sdr' ? undefined : settings.gainMapQuality,
+      avifGainMapScale: settings.avifGainMapScale,
       onUnsupported: settings.mode === 'sdr' ? undefined : settings.onUnsupported,
       sharp: sharp.versions,
       encoderVersion,

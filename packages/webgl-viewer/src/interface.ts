@@ -51,6 +51,7 @@ export interface ImageViewerOptions {
   className?: string
   width?: number // 可选的预知图片宽度，用于优化加载
   height?: number // 可选的预知图片高度，用于优化加载
+  referenceWidth?: number
   initialScale?: number
   minScale?: number
   maxScale?: number
@@ -78,6 +79,8 @@ export interface ImageViewerRef {
   zoomOut: (animated?: boolean) => void
   resetView: () => void
   getScale: () => number
+  getViewport: () => ImageViewportState | undefined
+  restoreViewport: (viewport: ImageViewportState) => void
 }
 
 export interface DebugInfo {
