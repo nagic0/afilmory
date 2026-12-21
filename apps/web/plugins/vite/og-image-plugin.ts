@@ -9,6 +9,7 @@ interface OGImagePluginOptions {
   description?: string
   siteName?: string
   siteUrl?: string
+  onGenerated?: (fileName: string) => void
 }
 
 export function ogImagePlugin(options: OGImagePluginOptions = {}): Plugin {
@@ -41,11 +42,12 @@ export function ogImagePlugin(options: OGImagePluginOptions = {}): Plugin {
           photoCount: 4,
         })
         ogImagePath = `/${fileName}`
-        console.info(`🖼️  OG image generated: ${ogImagePath}`)
+        options.onGenerated?.(fileName)
 
         // 清理旧的 OG 图片
         await cleanupOldOGImages(3)
-      } catch (error) {
+      }
+      catch (error) {
         console.error('Failed to generate OG image:', error)
       }
     },

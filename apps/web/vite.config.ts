@@ -27,6 +27,7 @@ import { manifestInjectPlugin } from './plugins/vite/manifest-inject'
 import { ogImagePlugin } from './plugins/vite/og-image-plugin'
 import { photosStaticPlugin } from './plugins/vite/photos-static'
 import { siteConfigInjectPlugin } from './plugins/vite/site-config-inject'
+import { shellEntry, staticShellPlugin } from './plugins/vite/static-shell'
 import { vibeloftTelemetryPlugin } from './plugins/vite/vibeloft-telemetry'
 
 const devPrint = (): PluginOption => ({
@@ -62,10 +63,8 @@ const routeGenPlugins: PluginOption[] = [
     segmentGroupOrder: ['main'],
   }),
 ]
-const staticWebBuildPlugins: PluginOption[] = [
-  manifestInjectPlugin(),
-  siteConfigInjectPlugin(),
-  photosStaticPlugin(),
+let ogImage = ''
+const photoBuildPlugins: PluginOption[] = [
   VitePWA({
     base: '/',
     scope: '/',
@@ -149,8 +148,17 @@ const staticWebBuildPlugins: PluginOption[] = [
     description: siteConfig.description,
     siteName: siteConfig.name,
     siteUrl: siteConfig.url,
+    onGenerated(fileName) {
+      ogImage = fileName
+    },
   }),
   createFeedSitemapPlugin(siteConfig),
+]
+const staticWebBuildPlugins: PluginOption[] = [
+  manifestInjectPlugin(),
+  siteConfigInjectPlugin(),
+  photosStaticPlugin(),
+  ...photoBuildPlugins,
   createHtmlPlugin({
     minify: {
       collapseWhitespace: true,
@@ -174,7 +182,15 @@ const staticWebBuildPlugins: PluginOption[] = [
 
 const BUILD_FOR_SERVER_SERVE = process.env.BUILD_FOR_SERVER_SERVE === '1'
 // https://vitejs.dev/config/
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  const shell = process.env.AFILMORY_STATIC_SHELL
+  if (shell && command === 'build' && !BUILD_FOR_SERVER_SERVE) {
+    return {
+      base: '/',
+      build: { rollupOptions: { input: shellEntry } },
+      plugins: [staticShellPlugin(shell, () => ogImage), ...photoBuildPlugins],
+    }
+  }
   return {
     base: BUILD_FOR_SERVER_SERVE ? '/static/web/' : '/',
     assetsInclude: ['**/*.wasm'],
