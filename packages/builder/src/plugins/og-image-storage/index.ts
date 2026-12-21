@@ -29,7 +29,7 @@ const RUN_STATE_KEY = 'state'
 const DEFAULT_DIRECTORY = '.afilmory/og-images'
 const DEFAULT_CONTENT_TYPE = 'image/png'
 const DEFAULT_SITE_NAME = 'Photo Gallery'
-const DEFAULT_ACCENT_COLOR = '#007bff'
+const DEFAULT_ACCENT_COLOR = '#86c9ae'
 
 type UploadableStorageConfig = Exclude<StorageConfig, { provider: 'eagle' }>
 

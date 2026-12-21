@@ -653,6 +653,9 @@ importers:
       '@afilmory/utils':
         specifier: workspace:*
         version: link:../../packages/utils
+      '@afilmory/photo-canvas':
+        specifier: workspace:*
+        version: link:../../packages/photo-canvas
       '@afilmory/viewer-motion':
         specifier: workspace:*
         version: link:../../packages/viewer-motion
@@ -1024,9 +1027,15 @@ importers:
       ejs:
         specifier: 7.0.1
         version: 7.0.1
+      heic-convert:
+        specifier: 2.1.0
+        version: 2.1.0
       hono:
         specifier: 4.13.13
         version: 4.13.13
+      ioredis:
+        specifier: ^6.0.0
+        version: 6.0.0
       jose:
         specifier: 6.2.12
         version: 6.2.12
@@ -1036,6 +1045,9 @@ importers:
       mime-types:
         specifier: 3.0.2
         version: 3.0.2
+      nodejs-snowflake:
+        specifier: ^2.0.1
+        version: 2.0.1
       pg:
         specifier: ^8.23.1
         version: 8.23.1(pg-native@3.9.1)
@@ -1054,6 +1066,9 @@ importers:
       satori:
         specifier: 'catalog:'
         version: 0.56.1
+      sharp:
+        specifier: 0.35.5
+        version: 0.35.5
       tsyringe:
         specifier: 4.10.0
         version: 4.10.0
@@ -1536,6 +1551,19 @@ importers:
       react-dom:
         specifier: ^19.3.0
         version: 19.3.0(react@19.3.0)
+
+  packages/photo-canvas:
+    dependencies:
+      thumbhash:
+        specifier: 0.1.1
+        version: 0.1.1
+    devDependencies:
+      vite:
+        specifier: 8.3.4
+        version: 8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1)
+      vitest:
+        specifier: 5.0.4
+        version: 5.0.4(@opentelemetry/api@1.9.1)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/renderer:
     devDependencies:
