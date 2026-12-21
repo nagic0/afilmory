@@ -3,10 +3,12 @@
 #include <ultrahdr_api.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -158,10 +160,36 @@ Image transform(Image src, const avifImage *metadata) {
   return src;
 }
 
-Image avifRendition(const avifImage *src, float headroom,
-                    avifColorPrimaries outputPrimaries = AVIF_COLOR_PRIMARIES_UNSPECIFIED) {
-  if (outputPrimaries == AVIF_COLOR_PRIMARIES_UNSPECIFIED)
-    outputPrimaries = src->colorPrimaries;
+template <typename Fn> void parallelFor(unsigned count, unsigned threads, Fn run) {
+  std::atomic<unsigned> next{0};
+  auto worker = [&]() {
+    for (unsigned i = next++; i < count; i = next++)
+      run(i);
+  };
+  std::vector<std::future<void>> tasks;
+  for (unsigned i = 1; i < std::min(count, threads); ++i)
+    tasks.push_back(std::async(std::launch::async, worker));
+  worker();
+  for (auto &task : tasks)
+    task.get();
+}
+
+// The input is quantized to exactly 65536 possible codes. Evaluate the same
+// transfer functions once per code, without interpolation or approximation.
+std::vector<float> transferTable(bool hdr) {
+  std::vector<float> table(65536);
+  for (size_t i = 0; i < table.size(); ++i) {
+    const float v = i / 65535.0f;
+    table[i] = hdr ? pqDecode(v) : linear(v);
+    if (!std::isfinite(table[i]))
+      throw std::runtime_error("Non-finite AVIF rendition");
+    table[i] = std::max(0.0f, table[i]);
+  }
+  return table;
+}
+
+void renderRows(const avifImage *src, const avifGainMap *gain, float headroom,
+                avifColorPrimaries outputPrimaries, float *dest) {
   avifRGBImage rgb;
   avifRGBImageSetDefaults(&rgb, src);
   rgb.format = AVIF_RGB_FORMAT_RGB;
@@ -174,32 +202,64 @@ Image avifRendition(const avifImage *src, float headroom,
   avifDiagnostics diag{};
   // libavif applies the gain map in its signalled working space, then converts.
   // Thumbnails retain the base gamut; analysis requests BT.2020 for HDR luminance.
-  check(avifImageApplyGainMap(src, src->gainMap, headroom, outputPrimaries,
+  check(avifImageApplyGainMap(src, gain, headroom, outputPrimaries,
                               headroom > 0 ? AVIF_TRANSFER_CHARACTERISTICS_PQ
                                            : AVIF_TRANSFER_CHARACTERISTICS_SRGB,
                               &rgb, nullptr, &diag));
-  Image result{src->width, src->height, outputPrimaries, {}};
-  result.pixels.reserve(size_t(rgb.width) * rgb.height * 3);
+  static const auto sdr = transferTable(false), hdr = transferTable(true);
+  const auto &table = headroom > 0 ? hdr : sdr;
   for (uint32_t y = 0; y < rgb.height; ++y) {
     const auto *row = reinterpret_cast<const uint16_t *>(rgb.pixels + size_t(y) * rgb.rowBytes);
-    for (size_t x = 0; x < size_t(rgb.width) * 3; ++x) {
-      const float v = row[x] / 65535.0f;
-      const float f = headroom > 0 ? pqDecode(v) : linear(v);
-      if (!std::isfinite(f))
-        throw std::runtime_error("Non-finite AVIF rendition");
-      result.pixels.push_back(std::max(0.0f, f));
-    }
+    for (size_t x = 0; x < size_t(rgb.width) * 3; ++x)
+      *dest++ = table[row[x]];
+  }
+}
+
+Image avifRendition(const avifImage *src, float headroom,
+                    avifColorPrimaries outputPrimaries = AVIF_COLOR_PRIMARIES_UNSPECIFIED,
+                    unsigned threads = 1) {
+  if (outputPrimaries == AVIF_COLOR_PRIMARIES_UNSPECIFIED)
+    outputPrimaries = src->colorPrimaries;
+  const auto *map = src->gainMap->image;
+  if (!map)
+    throw std::runtime_error("Missing gain map pixels");
+  Image result{src->width, src->height, outputPrimaries,
+               std::vector<float>(size_t(src->width) * src->height * 3)};
+  // Only full-resolution 4:4:4 planes are pixel independent. Do not introduce
+  // strip boundaries in chroma upsampling or gain map rescaling.
+  if (threads == 1 || src->yuvFormat != AVIF_PIXEL_FORMAT_YUV444 ||
+      map->yuvFormat != AVIF_PIXEL_FORMAT_YUV444 || src->width != map->width ||
+      src->height != map->height) {
+    renderRows(src, src->gainMap, headroom, outputPrimaries, result.pixels.data());
+  } else {
+    constexpr uint32_t rows = 64;
+    parallelFor((src->height + rows - 1) / rows, threads, [&](unsigned i) {
+      const uint32_t y = i * rows;
+      const avifCropRect rect{0, y, src->width, std::min(rows, src->height - y)};
+      auto view = [&](const avifImage *plane) {
+        std::unique_ptr<avifImage, decltype(&avifImageDestroy)> image(avifImageCreateEmpty(),
+                                                                    avifImageDestroy);
+        if (!image)
+          throw std::bad_alloc();
+        check(avifImageSetViewRect(image.get(), plane, &rect));
+        return image;
+      };
+      auto baseView = view(src), gainView = view(map);
+      avifGainMap gain = *src->gainMap;
+      gain.image = gainView.get();
+      renderRows(baseView.get(), &gain, headroom, outputPrimaries,
+                 result.pixels.data() + size_t(y) * src->width * 3);
+    });
   }
   return transform(std::move(result), src);
 }
-std::pair<Image, Image>
-decodeAvif(const std::vector<uint8_t> &input, uint64_t limit, bool &allowSdrFallback,
-           avifColorPrimaries hdrPrimaries = AVIF_COLOR_PRIMARIES_UNSPECIFIED) {
+auto openAvif(const std::vector<uint8_t> &input, uint64_t limit, bool &allowSdrFallback,
+              unsigned threads = 1) {
   auto decoder = std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)>(avifDecoderCreate(),
                                                                              avifDecoderDestroy);
   if (!decoder)
     throw std::bad_alloc();
-  decoder->maxThreads = 1;
+  decoder->maxThreads = threads;
   decoder->imageSizeLimit = static_cast<uint32_t>(std::min<uint64_t>(limit, UINT32_MAX));
   decoder->imageContentToDecode = AVIF_IMAGE_CONTENT_ALL;
   check(avifDecoderSetIOMemory(decoder.get(), input.data(), input.size()));
@@ -233,10 +293,18 @@ decodeAvif(const std::vector<uint8_t> &input, uint64_t limit, bool &allowSdrFall
   if (!capacity.d || !baseCapacity.d)
     throw std::runtime_error("Invalid AVIF headroom");
   check(avifDecoderNextImage(decoder.get()));
-  return {avifRendition(src, 0),
-          avifRendition(
-              src, std::max(float(capacity.n) / capacity.d, float(baseCapacity.n) / baseCapacity.d),
-              hdrPrimaries)};
+  return decoder;
+}
+float hdrStops(const avifImage *src) {
+  const auto a = src->gainMap->alternateHdrHeadroom, b = src->gainMap->baseHdrHeadroom;
+  return std::max(float(a.n) / a.d, float(b.n) / b.d);
+}
+std::pair<Image, Image>
+decodeAvif(const std::vector<uint8_t> &input, uint64_t limit, bool &allowSdrFallback,
+           avifColorPrimaries hdrPrimaries = AVIF_COLOR_PRIMARIES_UNSPECIFIED) {
+  auto decoder = openAvif(input, limit, allowSdrFallback);
+  const auto *src = decoder->image;
+  return {avifRendition(src, 0), avifRendition(src, hdrStops(src), hdrPrimaries)};
 }
 Image decodeJpeg(std::vector<uint8_t> &input, bool hdr, uint64_t limit, int orientation) {
   auto decoder = std::unique_ptr<uhdr_codec_private_t, decltype(&uhdr_release_decoder)>(
@@ -273,9 +341,9 @@ Image decodeJpeg(std::vector<uint8_t> &input, bool hdr, uint64_t limit, int orie
 
 // Exact area integration in linear light. Resizing the encoded gain map alone
 // does not preserve the relationship between the two resized renditions.
-Image resize(const Image &src, uint32_t width, uint32_t height) {
+Image resize(const Image &src, uint32_t width, uint32_t height, unsigned threads = 1) {
   Image dst{width, height, src.primaries, std::vector<float>(size_t(width) * height * 3)};
-  for (uint32_t y = 0; y < height; ++y)
+  parallelFor(height, threads, [&](uint32_t y) {
     for (uint32_t x = 0; x < width; ++x) {
       const double x0 = double(x) * src.width / width, x1 = double(x + 1) * src.width / width;
       const double y0 = double(y) * src.height / height, y1 = double(y + 1) * src.height / height;
@@ -290,14 +358,19 @@ Image resize(const Image &src, uint32_t width, uint32_t height) {
       for (int c = 0; c < 3; ++c)
         dst.pixels[(size_t(y) * width + x) * 3 + c] = float(sums[c] / ((x1 - x0) * (y1 - y0)));
     }
+  });
   return dst;
 }
-std::vector<uint16_t> encodedPixels(const Image &image, bool encodeSrgb) {
-  std::vector<uint16_t> out;
-  out.reserve(image.pixels.size());
-  for (float v : image.pixels)
-    out.push_back(static_cast<uint16_t>(
-        std::lround(std::clamp(encodeSrgb ? srgb(v) : pqEncode(v), 0.0f, 1.0f) * 65535)));
+std::vector<uint16_t> encodedPixels(const Image &image, bool encodeSrgb, unsigned threads = 1) {
+  std::vector<uint16_t> out(image.pixels.size());
+  parallelFor(image.height, threads, [&](uint32_t y) {
+    const size_t stride = size_t(image.width) * 3;
+    for (size_t i = y * stride; i < (y + 1) * stride; ++i) {
+      const float v = image.pixels[i];
+      out[i] = static_cast<uint16_t>(
+          std::lround(std::clamp(encodeSrgb ? srgb(v) : pqEncode(v), 0.0f, 1.0f) * 65535));
+    }
+  });
   return out;
 }
 avifRGBImage rgbImage(const Image &image, std::vector<uint16_t> &pixels) {
@@ -319,7 +392,7 @@ void writeFile(const std::string &path, const void *data, size_t size) {
     throw std::runtime_error("Cannot write thumbnail");
 }
 void encodeAvif(const Image &sdr, const Image &hdr, int quality, int gainQuality, int gainScale,
-                const std::string &output) {
+                const std::string &output, unsigned threads = 1) {
   auto base = std::unique_ptr<avifImage, decltype(&avifImageDestroy)>(
       avifImageCreate(sdr.width, sdr.height, 10, AVIF_PIXEL_FORMAT_YUV444), avifImageDestroy);
   if (!base)
@@ -328,7 +401,7 @@ void encodeAvif(const Image &sdr, const Image &hdr, int quality, int gainQuality
   base->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_SRGB;
   base->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_BT601;
   base->yuvRange = AVIF_RANGE_FULL;
-  auto sdrPixels = encodedPixels(sdr, true), hdrPixels = encodedPixels(hdr, false);
+  auto sdrPixels = encodedPixels(sdr, true, threads), hdrPixels = encodedPixels(hdr, false, threads);
   auto baseRgb = rgbImage(sdr, sdrPixels), altRgb = rgbImage(hdr, hdrPixels);
   check(avifImageRGBToYUV(base.get(), &baseRgb));
   base->gainMap = avifGainMapCreate();
@@ -353,6 +426,8 @@ void encodeAvif(const Image &sdr, const Image &hdr, int quality, int gainQuality
                                                                              avifEncoderDestroy);
   if (!encoder)
     throw std::bad_alloc();
+  // libaom row multithreading can change the bitstream. Parallelize between
+  // sizes and across independent pixels while keeping the codec deterministic.
   encoder->maxThreads = 1;
   encoder->speed = 6;
   encoder->quality = quality;
@@ -418,6 +493,86 @@ void encodeJpeg(const Image &sdr, const Image &hdr, int quality, int gainQuality
   writeFile(output, encoded->data, encoded->data_sz);
 }
 #include "analysis.h"
+
+std::pair<uint32_t, uint32_t> outputSize(const Image &sdr, const Image &hdr, int width) {
+  if (sdr.width != hdr.width || sdr.height != hdr.height)
+    throw std::runtime_error("Rendition dimensions differ");
+  // libultrahdr requires even dimensions. Share geometry between both formats.
+  uint32_t w = std::min<uint32_t>(width, sdr.width) / 2 * 2;
+  uint32_t h = std::min(sdr.height / 2 * 2,
+                        uint32_t(std::lround(double(sdr.height) * w / sdr.width / 2)) * 2);
+  if (w < 2 || h < 2)
+    throw Unsupported("Image too small for a gain-map thumbnail");
+  return {w, h};
+}
+
+std::vector<uint8_t> readInput(const char *path) {
+  std::ifstream stream(path, std::ios::binary | std::ios::ate);
+  if (!stream || stream.tellg() > 512 * 1024 * 1024)
+    throw std::runtime_error("Cannot read input or input exceeds 512 MiB");
+  stream.seekg(0);
+  return std::vector<uint8_t>((std::istreambuf_iterator<char>(stream)), {});
+}
+
+// --avif-batch input pixelLimit threads analyze|skip (output width quality gainQuality scale)...
+void avifBatch(int argc, char **argv) {
+  if (argc < 11 || argc > 21 || (argc - 6) % 5)
+    throw std::runtime_error("Expected one to three AVIF outputs");
+  const auto limit = std::stoull(argv[3]);
+  const unsigned threads = std::stoi(argv[4]);
+  const bool analysis = std::string(argv[5]) == "analyze";
+  if (!limit || threads < 1 || threads > 16 || (!analysis && std::string(argv[5]) != "skip"))
+    throw std::runtime_error("Invalid AVIF batch options");
+  struct Output {
+    std::string file;
+    int width, quality, gainQuality, scale;
+  };
+  std::vector<Output> outputs;
+  for (int i = 6; i < argc; i += 5) {
+    Output o{argv[i], std::stoi(argv[i + 1]), std::stoi(argv[i + 2]),
+             std::stoi(argv[i + 3]), std::stoi(argv[i + 4])};
+    if (o.width < 2 || o.width > 4096 || o.quality < 1 || o.quality > 100 ||
+        o.gainQuality < 1 || o.gainQuality > 100 || (o.scale != 1 && o.scale != 2))
+      throw std::runtime_error("Invalid AVIF batch output");
+    for (const auto &other : outputs)
+      if (o.file == other.file)
+        throw std::runtime_error("Duplicate AVIF batch output");
+    outputs.push_back(o);
+  }
+  const auto input = readInput(argv[2]);
+  bool safe = false;
+  auto decoder = openAvif(input, limit, safe, threads);
+  const auto *src = decoder->image;
+  const auto sdr = avifRendition(src, 0, src->colorPrimaries, threads);
+  const auto hdr = avifRendition(src, hdrStops(src), src->colorPrimaries, threads);
+  // Analysis is always at full resolution in BT.2020, even for P3 thumbnails.
+  const bool convert = analysis && src->colorPrimaries != AVIF_COLOR_PRIMARIES_BT2020;
+  const auto wide = convert ? avifRendition(src, hdrStops(src), AVIF_COLOR_PRIMARIES_BT2020, threads)
+                            : Image{};
+  std::ostringstream metadata, sdrBins, hdrBins;
+  metadata.precision(9);
+  sdrBins.precision(9);
+  hdrBins.precision(9);
+  const auto headroom = writeAvifMetadata(metadata, src);
+  decoder.reset();
+  const unsigned tasks = outputs.size() + (analysis ? 2 : 0);
+  const unsigned encoderThreads = std::max(1u, threads / tasks);
+  parallelFor(tasks, threads, [&](unsigned i) {
+    if (i < outputs.size()) {
+      const auto &o = outputs[i];
+      auto [w, h] = outputSize(sdr, hdr, o.width);
+      encodeAvif(resize(sdr, w, h, encoderThreads), resize(hdr, w, h, encoderThreads),
+                 o.quality, o.gainQuality, o.scale, o.file, encoderThreads);
+    } else if (i == outputs.size()) {
+      writeSdrHistogram(sdrBins, sdr);
+    } else {
+      writeHdrHistogram(hdrBins, convert ? wide : hdr, headroom);
+    }
+  });
+  if (analysis)
+    std::cout << "{\"color\":" << metadata.str() << ",\"sdr\":" << sdrBins.str()
+              << ",\"hdr\":" << hdrBins.str() << ",\"status\":\"complete\"}\n";
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -434,18 +589,18 @@ int main(int argc, char **argv) {
                 << '\n';
       return 0;
     }
+    if (argc >= 2 && std::string(argv[1]) == "--avif-batch") {
+      allowSdrFallback = false;
+      avifBatch(argc, argv);
+      return 0;
+    }
     const bool analysis = argc == 6 && std::string(argv[1]) == "--analyze";
     if (analysis) {
       const uint64_t limit = std::stoull(argv[3]);
       const int orientation = std::stoi(argv[4]);
       if (!limit || orientation < 1 || orientation > 8 || std::string(argv[5]) != "v1")
         throw std::runtime_error("Invalid analysis arguments");
-      std::ifstream stream(argv[2], std::ios::binary | std::ios::ate);
-      if (!stream || stream.tellg() > 512 * 1024 * 1024)
-        throw std::runtime_error("Cannot read analysis input or input exceeds 512 MiB");
-      stream.seekg(0);
-      std::vector<uint8_t> input((std::istreambuf_iterator<char>(stream)), {});
-      analyze(input, limit, orientation);
+      analyze(readInput(argv[2]), limit, orientation);
       return 0;
     }
     if (argc != 9 && argc != 10)
@@ -460,13 +615,7 @@ int main(int argc, char **argv) {
         quality > 100 || gainQuality < 1 || gainQuality > 100 || orientation < 1 ||
         orientation > 8 || !limit || (gainScale != 1 && (gainScale != 2 || format != "avif")))
       throw std::runtime_error("Invalid thumbnail arguments");
-    std::ifstream stream(argv[1], std::ios::binary | std::ios::ate);
-    if (!stream)
-      throw std::runtime_error("Cannot read input");
-    if (stream.tellg() > 512 * 1024 * 1024)
-      throw std::runtime_error("Input exceeds 512 MiB");
-    stream.seekg(0);
-    std::vector<uint8_t> input((std::istreambuf_iterator<char>(stream)), {});
+    auto input = readInput(argv[1]);
     avifROData view{input.data(), input.size()};
     std::pair<Image, Image> images;
     if (avifPeekCompatibleFileType(&view)) {
@@ -482,14 +631,7 @@ int main(int argc, char **argv) {
     }
     auto &sdr = images.first;
     auto &hdr = images.second;
-    if (sdr.width != hdr.width || sdr.height != hdr.height)
-      throw std::runtime_error("Rendition dimensions differ");
-    // libultrahdr requires even dimensions. Share geometry between both formats.
-    uint32_t w = std::min<uint32_t>(width, sdr.width) / 2 * 2;
-    uint32_t h = std::min(sdr.height / 2 * 2,
-                          uint32_t(std::lround(double(sdr.height) * w / sdr.width / 2)) * 2);
-    if (w < 2 || h < 2)
-      throw Unsupported("Image too small for a gain-map thumbnail");
+    const auto [w, h] = outputSize(sdr, hdr, width);
     sdr = resize(sdr, w, h);
     hdr = resize(hdr, w, h);
     if (format == "avif")

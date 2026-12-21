@@ -73,6 +73,31 @@ export function histogramFromRgb(data: Uint8Array, channels: number): HistogramD
   return result
 }
 
+function analysisPath(recipe: string, sourceDigest: string) {
+  return path.join(workdir, '.cache/analysis', `${digest(`${recipe}:${sourceDigest}`)}.json`)
+}
+
+export async function cachedAnalysis(recipe: string, sourceDigest: string): Promise<PhotoAnalysis | undefined> {
+  try {
+    const cached = JSON.parse(await readFile(analysisPath(recipe, sourceDigest), 'utf8'))
+    if (
+      cached.sha256 === digest(JSON.stringify(cached.data))
+      && cached.data.recipe === recipe
+      && cached.data.sourceDigest === sourceDigest
+    ) {
+      return cached.data
+    }
+  }
+  catch {
+    /* A cache miss is regenerated from the original. */
+  }
+}
+
+export async function storeAnalysis(data: PhotoAnalysis) {
+  const entry = { data, sha256: digest(JSON.stringify(data)) }
+  await atomicWrite(analysisPath(data.recipe, data.sourceDigest), JSON.stringify(entry))
+}
+
 export async function analyzeOriginal(
   original: Buffer,
   processed: Buffer,
@@ -83,20 +108,10 @@ export async function analyzeOriginal(
 ): Promise<PhotoAnalysis> {
   const runtime = await analysisRuntime(settings)
   const sourceDigest = digest(original)
-  const cacheFile = path.join(workdir, '.cache/analysis', `${digest(`${runtime.recipe}:${sourceDigest}`)}.json`)
   if (!force) {
-    try {
-      const cached = JSON.parse(await readFile(cacheFile, 'utf8'))
-      if (
-        cached.sha256 === digest(JSON.stringify(cached.data))
-        && cached.data.recipe === runtime.recipe
-        && cached.data.sourceDigest === sourceDigest
-      ) {
-        return cached.data
-      }
-    }
-    catch {
-      /* A cache miss is regenerated from the original. */
+    const cached = await cachedAnalysis(runtime.recipe, sourceDigest)
+    if (cached) {
+      return cached
     }
   }
   const metadata = await sharp(processed, { limitInputPixels }).metadata()
@@ -147,7 +162,7 @@ export async function analyzeOriginal(
     analysis.sdr = histogramFromRgb(data, info.channels)
   }
   if (persist) {
-    await atomicWrite(cacheFile, JSON.stringify({ data: analysis, sha256: digest(JSON.stringify(analysis)) }))
+    await storeAnalysis(analysis)
   }
   return analysis
 }

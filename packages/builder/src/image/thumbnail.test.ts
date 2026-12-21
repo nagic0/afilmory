@@ -21,6 +21,28 @@ const exec = promisify(execFile)
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url))
 const encoderPath = process.env.AFILMORY_HDR_TEST_ENCODER
 
+it('AVIF batch matches standalone analysis and both gain map scales', { skip: !encoderPath }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'afilmory-batch-test-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const input = path.join(fixtures, 'steps.avif')
+  const settings = [['48', '1'], ['96', '1'], ['128', '2']]
+  const args = settings.flatMap(([w, scale]) => [path.join(dir, w), w, '85', '95', scale])
+  const batch = ['--avif-batch', input, '16777216', '8', 'analyze']
+  const result = await exec(encoderPath!, [...batch, ...args])
+  const reference = await exec(encoderPath!, ['--analyze', input, '16777216', '1', 'v1'])
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(reference.stdout))
+  for (const [w, scale] of settings) {
+    const output = path.join(dir, 'single')
+    await exec(encoderPath!, [input, output, 'avif', w, '85', '95', '16777216', '1', scale])
+    assert.deepEqual(await fs.readFile(path.join(dir, w)), await fs.readFile(output))
+  }
+  const partial = await exec(encoderPath!, [...batch.slice(0, 4), 'skip', ...args.slice(-5)])
+  assert.equal(partial.stdout, '')
+  await assert.rejects(exec(encoderPath!, [...batch.slice(0, 3), '0', 'skip', ...args]))
+  await assert.rejects(exec(encoderPath!, [...batch, ...args.slice(-5), ...args.slice(-5)]))
+  await assert.rejects(exec(encoderPath!, [...batch.slice(0, 2), '1', ...batch.slice(3), ...args]))
+})
+
 it('default configuration preserves SDR; invalid settings fail before processing', () => {
   assert.equal(resolveThumbnailSettings().mode, 'sdr')
   const config = resolveBuilderConfig({ system: { processing: { thumbnails: { mode: 'avif-gainmap' } } } })

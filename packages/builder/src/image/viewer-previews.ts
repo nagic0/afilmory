@@ -16,16 +16,13 @@ export interface ViewerPreviewSettings {
   avifGainMapScale?: 1 | 2
 }
 
-export async function generateViewerPreviews(
-  photo: Pick<PhotoManifestItem, 'width' | 'height' | 'size' | 'isHDR'>,
-  sourceDigest: string,
-  readSource: () => Promise<Buffer>,
+export function previewVariants(
+  photo: Pick<PhotoManifestItem, 'width' | 'height'>,
   thumbnailSettings: ThumbnailSettings,
   previews: ViewerPreviewSettings[],
-): Promise<PhotoViewerPreview[]> {
-  const result: PhotoViewerPreview[] = []
+) {
+  const variants: ThumbnailSettings[] = []
   const sourceEdge = Math.max(photo.width, photo.height)
-  let source: Buffer | undefined
 
   for (const { longEdge, avifGainMapScale } of previews) {
     if (!Number.isInteger(longEdge) || longEdge < 2 || longEdge > 4096) {
@@ -44,6 +41,23 @@ export async function generateViewerPreviews(
     if (settings.width / photo.width * photo.height > longEdge + 2) {
       settings.width = Math.max(2, settings.width - 2)
     }
+    variants.push(settings)
+  }
+  return variants
+}
+
+export async function generateViewerPreviews(
+  photo: Pick<PhotoManifestItem, 'width' | 'height' | 'size' | 'isHDR'>,
+  sourceDigest: string,
+  readSource: () => Promise<Buffer>,
+  thumbnailSettings: ThumbnailSettings,
+  previews: ViewerPreviewSettings[],
+): Promise<PhotoViewerPreview[]> {
+  const result: PhotoViewerPreview[] = []
+  const sourceEdge = Math.max(photo.width, photo.height)
+  let source: Buffer | undefined
+
+  for (const settings of previewVariants(photo, thumbnailSettings, previews)) {
     const { recipe } = await getThumbnailRuntime(settings)
     const cached = await readThumbnailCache(recipe, sourceDigest)
     let image: Buffer | undefined = cached?.buffer

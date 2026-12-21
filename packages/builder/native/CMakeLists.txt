@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(afilmory_hdr_thumbnail LANGUAGES CXX)
 
 find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
 pkg_check_modules(AVIF REQUIRED IMPORTED_TARGET libavif>=1.4.1)
 pkg_check_modules(UHDR REQUIRED IMPORTED_TARGET libuhdr>=1.4.0)
 
@@ -13,5 +14,5 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 target_compile_definitions(afilmory-hdr-thumbnail PRIVATE CODEC_REVISION="${CODEC_REVISION}" ANALYSIS_REVISION="${ANALYSIS_REVISION}")
 target_compile_features(afilmory-hdr-thumbnail PRIVATE cxx_std_17)
 target_compile_options(afilmory-hdr-thumbnail PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(afilmory-hdr-thumbnail PRIVATE PkgConfig::AVIF PkgConfig::UHDR)
+target_link_libraries(afilmory-hdr-thumbnail PRIVATE PkgConfig::AVIF PkgConfig::UHDR Threads::Threads)
 install(TARGETS afilmory-hdr-thumbnail RUNTIME DESTINATION bin)

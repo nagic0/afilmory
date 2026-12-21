@@ -90,6 +90,20 @@ void writeHdrHistogram(std::ostream &out, const Image &image, double headroom) {
   out << "]}";
 }
 
+double writeAvifMetadata(std::ostream &out, const avifImage *src) {
+  writeColor(out, src->colorPrimaries, src->transferCharacteristics, src->depth,
+             src->icc.size ? "icc" : "avif-nclx");
+  if (!src->gainMap)
+    return 1;
+  out << ",\"alternateColor\":";
+  writeColor(out, src->gainMap->altColorPrimaries, src->gainMap->altTransferCharacteristics,
+             src->gainMap->altDepth, src->gainMap->altICC.size ? "icc" : "avif-nclx");
+  const auto a = src->gainMap->alternateHdrHeadroom, b = src->gainMap->baseHdrHeadroom;
+  if (!a.d || !b.d)
+    throw std::runtime_error("Invalid gain-map headroom");
+  return std::exp2(std::max(double(a.n) / a.d, double(b.n) / b.d));
+}
+
 void analyze(const std::vector<uint8_t> &input, uint64_t limit, int orientation) {
   std::ostringstream out;
   out.precision(9);
@@ -108,17 +122,9 @@ void analyze(const std::vector<uint8_t> &input, uint64_t limit, int orientation)
     check(avifDecoderSetIOMemory(dec.get(), input.data(), input.size()));
     check(avifDecoderParse(dec.get()));
     const auto *src = dec->image;
-    writeColor(out, src->colorPrimaries, src->transferCharacteristics, src->depth,
-               src->icc.size ? "icc" : "avif-nclx");
+    headroom = writeAvifMetadata(out, src);
     hasGainMap = src->gainMap != nullptr;
     if (hasGainMap) {
-      out << ",\"alternateColor\":";
-      writeColor(out, src->gainMap->altColorPrimaries, src->gainMap->altTransferCharacteristics,
-                 src->gainMap->altDepth, src->gainMap->altICC.size ? "icc" : "avif-nclx");
-      const auto a = src->gainMap->alternateHdrHeadroom, b = src->gainMap->baseHdrHeadroom;
-      if (!a.d || !b.d)
-        throw std::runtime_error("Invalid gain-map headroom");
-      headroom = std::exp2(std::max(double(a.n) / a.d, double(b.n) / b.d));
       bool safe = false;
       try {
         images = decodeAvif(input, limit, safe, AVIF_COLOR_PRIMARIES_BT2020);
